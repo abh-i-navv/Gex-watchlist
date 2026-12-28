@@ -6,7 +6,7 @@ const PRIMARY_ORDER = ['P1', 'pT', 'HVL', 'cT', 'C1'] as const;
 const LEVEL_META: Record<string, { label: string; tone: 'put' | 'hvl' | 'call' }> = {
   P1: { label: 'Put Wall', tone: 'put' },
   pT: { label: 'Put Trans', tone: 'put' },
-  HVL: { label: 'High Vol / Flip', tone: 'hvl' },
+  HVL: { label: 'Gamma Flip', tone: 'hvl' },
   cT: { label: 'Call Trans', tone: 'call' },
   C1: { label: 'Call Wall', tone: 'call' },
 };
@@ -27,11 +27,17 @@ function formatNumber(val: number, decimals = 2): string {
   });
 }
 
-function formatDelta(strike: number, spot: number): string {
+function formatPoints(strike: number, spot: number): string {
   if (!spot) return '';
   const diff = strike - spot;
-  const pct = (diff / spot) * 100;
   const sign = diff >= 0 ? '+' : '';
+  return `${sign}${diff.toFixed(2)}`;
+}
+
+function formatPct(strike: number, spot: number): string {
+  if (!spot) return '';
+  const pct = ((strike - spot) / spot) * 100;
+  const sign = pct >= 0 ? '+' : '';
   return `${sign}${pct.toFixed(2)}%`;
 }
 
@@ -44,6 +50,7 @@ function formatSnapshot(iso: string): string {
 
 export function GammaCard({ data, onRefresh, onRemove, loading, isCustom }: GammaCardProps) {
   const [showSecondary, setShowSecondary] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const secondaryEntries = Object.entries(data.secondary_levels || {}).sort((a, b) => {
     return (b[1]?.strike ?? 0) - (a[1]?.strike ?? 0);
@@ -53,16 +60,38 @@ export function GammaCard({ data, onRefresh, onRemove, loading, isCustom }: Gamm
   const polarityClass =
     polarity === 'positive' ? 'badge-pos' : polarity === 'negative' ? 'badge-neg' : 'badge-neutral';
 
-  // Compute spot position between P1 and C1 for the visual bar
-  const p1 = data.primary_levels?.P1?.strike;
-  const c1 = data.primary_levels?.C1?.strike;
-  let spotPct = 50;
-  if (p1 !== undefined && c1 !== undefined && c1 > p1 && data.spot_price) {
-    spotPct = Math.max(0, Math.min(100, ((data.spot_price - p1) / (c1 - p1)) * 100));
+  const copyStrike = (key: string, strike: number) => {
+    if (!navigator.clipboard) return;
+    navigator.clipboard.writeText(String(strike)).then(() => {
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((curr) => (curr === key ? null : curr));
+      }, 1100);
+    });
+  };
+
+  // Compute multi-marker positions across the min..max of primary levels + spot
+  const ladderStrikes: number[] = [];
+  for (const k of PRIMARY_ORDER) {
+    const s = data.primary_levels?.[k]?.strike;
+    if (s !== undefined) ladderStrikes.push(s);
   }
+  if (data.spot_price) ladderStrikes.push(data.spot_price);
+
+  const minStrike = ladderStrikes.length > 0 ? Math.min(...ladderStrikes) : 0;
+  const maxStrike = ladderStrikes.length > 0 ? Math.max(...ladderStrikes) : 0;
+  const span = maxStrike - minStrike;
+
+  const toPct = (val: number) => {
+    if (span <= 0) return 50;
+    return Math.max(2, Math.min(98, ((val - minStrike) / span) * 100));
+  };
+
+  const hvlStrike = data.primary_levels?.HVL?.strike;
+  const aboveHvl = hvlStrike !== undefined && data.spot_price ? data.spot_price >= hvlStrike : null;
 
   return (
-    <div className={`gamma-card ${isCustom ? 'gamma-card-custom' : ''}`}>
+    <article className={`gamma-card ${isCustom ? 'gamma-card-custom' : ''} ${loading ? 'gamma-card-loading' : ''}`}>
       <div className="card-header">
         <div className="card-title-group">
           <span className="symbol-tag">{data.symbol || '—'}</span>
@@ -82,12 +111,18 @@ export function GammaCard({ data, onRefresh, onRemove, loading, isCustom }: Gamm
             </span>
           )}
           {onRefresh && (
-            <button className="icon-btn" onClick={onRefresh} disabled={loading} title="Refresh this card">
+            <button
+              className={`icon-btn ${loading ? 'spinning' : ''}`}
+              onClick={onRefresh}
+              disabled={loading}
+              title="Refresh this card"
+              type="button"
+            >
               ↻
             </button>
           )}
           {onRemove && (
-            <button className="icon-btn icon-btn-danger" onClick={onRemove} title="Remove card">
+            <button className="icon-btn icon-btn-danger" onClick={onRemove} title="Remove card" type="button">
               ✕
             </button>
           )}
@@ -99,15 +134,24 @@ export function GammaCard({ data, onRefresh, onRemove, loading, isCustom }: Gamm
       ) : (
         <>
           <div className="spot-row">
-            <div>
+            <div className="spot-block">
               <span className="spot-label">Spot</span>
               <span className="spot-value">{formatNumber(data.spot_price)}</span>
+              {aboveHvl !== null && (
+                <span className={`hvl-status ${aboveHvl ? 'above' : 'below'}`}>
+                  {aboveHvl ? '▲ Above HVL' : '▼ Below HVL'}
+                </span>
+              )}
             </div>
             <div className="snapshot-meta">
               {data.profile?.oi_share_pct !== undefined && (
-                <span className="oi-share">OI {data.profile.oi_share_pct.toFixed(2)}%</span>
+                <span className="oi-share" title="Share of total symbol open interest">
+                  OI {data.profile.oi_share_pct.toFixed(1)}%
+                </span>
               )}
-              <span className="snapshot-time">{formatSnapshot(data.snapshot_at)}</span>
+              <span className="snapshot-time" title="Snapshot timestamp">
+                {formatSnapshot(data.snapshot_at)}
+              </span>
             </div>
           </div>
 
@@ -115,15 +159,34 @@ export function GammaCard({ data, onRefresh, onRemove, loading, isCustom }: Gamm
             <p className="state-desc">{data.profile.state_description}</p>
           )}
 
-          {p1 !== undefined && c1 !== undefined && c1 > p1 && (
-            <div className="range-bar-wrap" title={`P1 (${p1}) → Spot (${data.spot_price}) → C1 (${c1})`}>
-              <div className="range-bar-track">
-                <div className="range-bar-fill" style={{ width: `${spotPct}%` }} />
-                <div className="range-bar-spot" style={{ left: `${spotPct}%` }} />
+          {span > 0 && (
+            <div className="ladder-wrap" title="Primary levels & spot price distribution">
+              <div className="ladder-track">
+                {PRIMARY_ORDER.map((k) => {
+                  const lvl = data.primary_levels?.[k];
+                  if (!lvl) return null;
+                  const meta = LEVEL_META[k];
+                  return (
+                    <div
+                      key={k}
+                      className={`ladder-tick tone-bg-${meta.tone}`}
+                      style={{ left: `${toPct(lvl.strike)}%` }}
+                      title={`${k}: ${lvl.strike}`}
+                    />
+                  );
+                })}
+                {data.spot_price > 0 && (
+                  <div
+                    className="ladder-spot"
+                    style={{ left: `${toPct(data.spot_price)}%` }}
+                    title={`Spot: ${data.spot_price}`}
+                  />
+                )}
               </div>
-              <div className="range-bar-labels">
-                <span>P1 {formatNumber(p1, 0)}</span>
-                <span>C1 {formatNumber(c1, 0)}</span>
+              <div className="ladder-labels">
+                <span>{formatNumber(minStrike, 0)}</span>
+                <span className="ladder-mid">Spot {formatNumber(data.spot_price, 2)}</span>
+                <span>{formatNumber(maxStrike, 0)}</span>
               </div>
             </div>
           )}
@@ -143,21 +206,45 @@ export function GammaCard({ data, onRefresh, onRemove, loading, isCustom }: Gamm
                   </div>
                 );
               }
+              const isCopied = copiedKey === key;
               return (
-                <div key={key} className="level-row">
+                <button
+                  key={key}
+                  type="button"
+                  className={`level-row level-row-btn ${key === 'HVL' ? 'level-row-hvl' : ''}`}
+                  onClick={() => copyStrike(key, lvl.strike)}
+                  title={`Click to copy ${lvl.strike}`}
+                >
                   <span className={`level-key tone-${meta.tone}`}>{key}</span>
-                  <span className="level-desc">{meta.label}</span>
+                  <span className="level-desc">{isCopied ? 'Copied!' : meta.label}</span>
                   <span className="level-strike">{formatNumber(lvl.strike, 2)}</span>
                   <span className={`level-delta ${lvl.strike >= data.spot_price ? 'pos' : 'neg'}`}>
-                    {formatDelta(lvl.strike, data.spot_price)}
+                    {formatPoints(lvl.strike, data.spot_price)} ({formatPct(lvl.strike, data.spot_price)})
                   </span>
                   <span className="level-weight">
                     {lvl.weight !== undefined && lvl.weight !== null ? `${lvl.weight.toFixed(1)}%` : '—'}
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>
+
+          {data.profile?.confluence && data.profile.confluence.length > 0 && (
+            <div className="confluence-row">
+              <span className="confluence-label">Confluence</span>
+              <div className="confluence-pills">
+                {data.profile.confluence.slice(0, 3).map((c) => (
+                  <span
+                    key={c.strike}
+                    className="confluence-pill"
+                    title={(c.levels || []).join(', ')}
+                  >
+                    {formatNumber(c.strike, 0)} ({c.count})
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
           {secondaryEntries.length > 0 && (
             <div className="secondary-section">
@@ -171,21 +258,31 @@ export function GammaCard({ data, onRefresh, onRemove, loading, isCustom }: Gamm
               </button>
               {showSecondary && (
                 <div className="secondary-grid">
-                  {secondaryEntries.map(([key, lvl]) => (
-                    <div key={key} className="secondary-chip">
-                      <span className="sec-key">{key}</span>
-                      <span className="sec-strike">{formatNumber(lvl.strike, 2)}</span>
-                      {lvl.weight !== undefined && lvl.weight !== null && (
-                        <span className="sec-weight">{lvl.weight.toFixed(1)}%</span>
-                      )}
-                    </div>
-                  ))}
+                  {secondaryEntries.map(([key, lvl]) => {
+                    const secId = `sec-${key}`;
+                    const isCopied = copiedKey === secId;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        className="secondary-chip"
+                        onClick={() => copyStrike(secId, lvl.strike)}
+                        title={`Click to copy ${lvl.strike}`}
+                      >
+                        <span className="sec-key">{isCopied ? 'Copied!' : key}</span>
+                        <span className="sec-strike">{formatNumber(lvl.strike, 2)}</span>
+                        {lvl.weight !== undefined && lvl.weight !== null && (
+                          <span className="sec-weight">{lvl.weight.toFixed(1)}%</span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
           )}
         </>
       )}
-    </div>
+    </article>
   );
 }

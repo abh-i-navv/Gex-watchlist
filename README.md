@@ -1,4 +1,5 @@
 # README
+![alt text](image.png)
 
 ## About
 

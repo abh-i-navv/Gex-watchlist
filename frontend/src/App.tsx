@@ -8,9 +8,11 @@ import {
 } from '../wailsjs/go/main/App';
 import { storage, tanuki } from '../wailsjs/go/models';
 import { GammaCard } from './components/GammaCard';
+import appLogo from './assets/images/logo.png';
 import './App.css';
 
-const EXPIRY_PRESETS = ['w1', 'w2', 'w3', 'w4', 'M1', 'M2', 'M3', '0', '1', 'ALL'];
+const EXPIRY_PRESETS = ['0', 'w1', 'w2', 'w3', 'w4', 'M1', 'M2', 'M3', '1', 'ALL'];
+const QUICK_SYMBOLS = ['SPX', 'NDX', 'IWM', 'NVDA', 'TSLA', 'AAPL'];
 
 function App() {
   const [hasKey, setHasKey] = useState<boolean>(true);
@@ -18,6 +20,7 @@ function App() {
   const [method, setMethod] = useState<'cumulative' | 'standalone'>('standalone');
   const [standardCards, setStandardCards] = useState<tanuki.GammaSummary[]>([]);
   const [loadingStandard, setLoadingStandard] = useState<boolean>(false);
+  const [refreshingStandardIdx, setRefreshingStandardIdx] = useState<number | null>(null);
   const [lastRefreshed, setLastRefreshed] = useState<string>('');
   const [autoRefresh, setAutoRefresh] = useState<boolean>(false);
   const [refreshIntervalSec, setRefreshIntervalSec] = useState<number>(5);
@@ -27,6 +30,7 @@ function App() {
   const [customExpiry, setCustomExpiry] = useState<string>('w1');
   const [customDate, setCustomDate] = useState<string>('');
   const [loadingCustom, setLoadingCustom] = useState<boolean>(false);
+  const [refreshingCustomKey, setRefreshingCustomKey] = useState<string | null>(null);
   const [customCards, setCustomCards] = useState<tanuki.GammaSummary[]>([]);
   const [savedTargets, setSavedTargets] = useState<storage.CustomTarget[]>([]);
 
@@ -35,7 +39,7 @@ function App() {
     try {
       const res = await GetStandardLevels(activeMethod);
       setStandardCards(res || []);
-      setLastRefreshed(new Date().toLocaleTimeString());
+      setLastRefreshed(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
     } finally {
       setLoadingStandard(false);
     }
@@ -134,13 +138,30 @@ function App() {
     }
   };
 
+  const refreshSingleStandard = async (idx: number, card: tanuki.GammaSummary) => {
+    setRefreshingStandardIdx(idx);
+    try {
+      const res = await GetCustomLevels(card.symbol, card.requested_expiry, method);
+      setStandardCards((prev) => prev.map((c, i) => (i === idx ? res : c)));
+      setLastRefreshed(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+    } finally {
+      setRefreshingStandardIdx(null);
+    }
+  };
+
   const refreshSingleCustom = async (card: tanuki.GammaSummary) => {
-    const res = await GetCustomLevels(card.symbol, card.requested_expiry, method);
-    setCustomCards((prev) =>
-      prev.map((c) =>
-        c.symbol === card.symbol && c.requested_expiry === card.requested_expiry ? res : c
-      )
-    );
+    const key = `${card.symbol}-${card.requested_expiry}`;
+    setRefreshingCustomKey(key);
+    try {
+      const res = await GetCustomLevels(card.symbol, card.requested_expiry, method);
+      setCustomCards((prev) =>
+        prev.map((c) =>
+          c.symbol === card.symbol && c.requested_expiry === card.requested_expiry ? res : c
+        )
+      );
+    } finally {
+      setRefreshingCustomKey(null);
+    }
   };
 
   const removeCustomCard = (card: tanuki.GammaSummary) => {
@@ -165,10 +186,18 @@ function App() {
     <div className="app-shell">
       <header className="top-bar">
         <div className="brand">
-          <div className="brand-dot" />
+          <img className="brand-logo" src={appLogo} alt="Gex Watchlist logo" />
           <div>
-            <h1>Gex Watchlist</h1>
-            <p className="subtitle">Primary & Secondary Key Levels · Live Options Exposure</p>
+            <div className="brand-title-row">
+              <h1>Gex Watchlist</h1>
+              {autoRefresh && (
+                <span className="live-pill" title={`Auto-refreshing every ${refreshIntervalSec}s`}>
+                  <span className="live-dot" />
+                  LIVE · {refreshIntervalSec}s
+                </span>
+              )}
+            </div>
+            <p className="subtitle">Primary & Secondary Key Levels · Click any strike to copy</p>
           </div>
         </div>
 
@@ -176,17 +205,17 @@ function App() {
           <div className="method-toggle" role="group" aria-label="Calculation method">
             <button
               type="button"
-              className={method === 'cumulative' ? 'active' : ''}
-              onClick={() => setMethod('cumulative')}
-            >
-              Cumulative
-            </button>
-            <button
-              type="button"
               className={method === 'standalone' ? 'active' : ''}
               onClick={() => setMethod('standalone')}
             >
               Standalone
+            </button>
+            <button
+              type="button"
+              className={method === 'cumulative' ? 'active' : ''}
+              onClick={() => setMethod('cumulative')}
+            >
+              Cumulative
             </button>
           </div>
 
@@ -222,7 +251,8 @@ function App() {
             onClick={() => refreshStandard(method)}
             disabled={loadingStandard}
           >
-            {loadingStandard ? 'Refreshing…' : '↻ Refresh Standard'}
+            <span className={loadingStandard ? 'spinning inline-spin' : ''}>↻</span>
+            <span>{loadingStandard ? 'Refreshing…' : 'Refresh All'}</span>
           </button>
         </div>
       </header>
@@ -235,14 +265,14 @@ function App() {
 
       <section className="lookup-panel">
         <form className="lookup-form" onSubmit={handleCustomSubmit}>
-          <div className="field">
+          <div className="field field-symbol">
             <label htmlFor="symbol-input">Symbol</label>
             <input
               id="symbol-input"
               type="text"
               value={customSymbol}
               onChange={(e) => setCustomSymbol(e.target.value.toUpperCase())}
-              placeholder="e.g. SPY, NVDA, ES"
+              placeholder="e.g. SPX, /ES1, NVDA"
               maxLength={12}
             />
           </div>
@@ -259,7 +289,7 @@ function App() {
             >
               {EXPIRY_PRESETS.map((alias) => (
                 <option key={alias} value={alias}>
-                  {alias.toUpperCase()}
+                  {alias === '0' ? '0DTE (0)' : alias.toUpperCase()}
                 </option>
               ))}
             </select>
@@ -276,15 +306,32 @@ function App() {
           </div>
 
           <button type="submit" className="lookup-btn" disabled={loadingCustom}>
-            {loadingCustom ? 'Fetching…' : 'Get Key Levels'}
+            {loadingCustom ? 'Fetching…' : '+ Add Lookup'}
           </button>
         </form>
+
+        <div className="quick-chips">
+          <span className="quick-label">Quick:</span>
+          {QUICK_SYMBOLS.map((sym) => (
+            <button
+              key={sym}
+              type="button"
+              className={`quick-chip ${customSymbol === sym ? 'active' : ''}`}
+              onClick={() => setCustomSymbol(sym)}
+            >
+              {sym}
+            </button>
+          ))}
+        </div>
       </section>
 
       {customCards.length > 0 && (
         <section className="section-block">
           <div className="section-header">
-            <h2>Custom Lookups</h2>
+            <div className="section-title-group">
+              <h2>Custom Lookups</h2>
+              <span className="count-pill">{customCards.length}</span>
+            </div>
             <button
               type="button"
               className="clear-btn"
@@ -294,33 +341,41 @@ function App() {
             </button>
           </div>
           <div className="cards-grid">
-            {customCards.map((card) => (
-              <GammaCard
-                key={`${card.symbol}-${card.requested_expiry}`}
-                data={card}
-                isCustom
-                onRefresh={() => refreshSingleCustom(card)}
-                onRemove={() => removeCustomCard(card)}
-              />
-            ))}
+            {customCards.map((card) => {
+              const key = `${card.symbol}-${card.requested_expiry}`;
+              return (
+                <GammaCard
+                  key={key}
+                  data={card}
+                  isCustom
+                  loading={refreshingCustomKey === key}
+                  onRefresh={() => refreshSingleCustom(card)}
+                  onRemove={() => removeCustomCard(card)}
+                />
+              );
+            })}
           </div>
         </section>
       )}
 
       <section className="section-block">
         <div className="section-header">
-          <h2>Standard Watchlist (/ES1, /NQ1, QQQ, SPY · 0DTE)</h2>
-          {lastRefreshed && <span className="last-updated">Updated {lastRefreshed}</span>}
+          <div className="section-title-group">
+            <h2>Standard Watchlist</h2>
+            <span className="watchlist-sub">/ES1 · /NQ1 · QQQ · SPY · 0DTE</span>
+          </div>
+          {lastRefreshed && <span className="last-updated">Last updated {lastRefreshed}</span>}
         </div>
         <div className="cards-grid">
           {standardCards.length === 0 && loadingStandard ? (
-            <div className="loading-placeholder">Loading standard key levels…</div>
+            [0, 1, 2, 3].map((i) => <div key={i} className="skeleton-card" />)
           ) : (
             standardCards.map((card, idx) => (
               <GammaCard
                 key={`${card.symbol}-${card.requested_expiry}-${idx}`}
                 data={card}
-                loading={loadingStandard}
+                loading={loadingStandard || refreshingStandardIdx === idx}
+                onRefresh={() => refreshSingleStandard(idx, card)}
               />
             ))
           )}
