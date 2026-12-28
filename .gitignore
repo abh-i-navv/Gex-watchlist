@@ -1,0 +1,20 @@
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Build artifacts & dependencies
+*.exe
+build/bin/
+frontend/dist/
+frontend/node_modules/
+node_modules/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
