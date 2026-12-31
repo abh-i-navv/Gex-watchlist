@@ -8,6 +8,8 @@ import {
 } from '../wailsjs/go/main/App';
 import { storage, tanuki } from '../wailsjs/go/models';
 import { GammaCard } from './components/GammaCard';
+import { ChartTabView } from './components/ChartTabView';
+import { MultiChartView } from './components/MultiChartView';
 import appLogo from './assets/images/logo.png';
 import './App.css';
 
@@ -33,6 +35,56 @@ function App() {
   const [refreshingCustomKey, setRefreshingCustomKey] = useState<string | null>(null);
   const [customCards, setCustomCards] = useState<tanuki.GammaSummary[]>([]);
   const [savedTargets, setSavedTargets] = useState<storage.CustomTarget[]>([]);
+  const [multiLayout, setMultiLayout] = useState<'1x1' | '2x1' | '2x2'>('2x2');
+  const [multiPanes, setMultiPanes] = useState<storage.CustomTarget[]>([
+    new storage.CustomTarget({ symbol: '/ES1', expiry: '0' }),
+    new storage.CustomTarget({ symbol: '/NQ1', expiry: '0' }),
+    new storage.CustomTarget({ symbol: 'QQQ', expiry: '0' }),
+    new storage.CustomTarget({ symbol: 'SPY', expiry: '0' }),
+  ]);
+  const [openTabs, setOpenTabs] = useState<
+    Array<{ id: string; symbol: string; expiry: string; isCustom: boolean; card?: tanuki.GammaSummary }>
+  >([]);
+  const [activeTabId, setActiveTabId] = useState<string>('watchlist');
+  const [multiChartMounted, setMultiChartMounted] = useState<boolean>(false);
+
+  const openChartTab = (card: tanuki.GammaSummary, isCustom: boolean) => {
+    const id = `${isCustom ? 'custom' : 'std'}:${card.symbol}:${card.requested_expiry}`;
+    setOpenTabs((prev) =>
+      prev.some((t) => t.id === id)
+        ? prev
+        : [...prev, { id, symbol: card.symbol, expiry: card.requested_expiry, isCustom, card }]
+    );
+    setActiveTabId(id);
+  };
+
+  const changeTabTarget = async (tabId: string, symbol: string, expiry: string) => {
+    const res = await GetCustomLevels(symbol, expiry, method);
+    setOpenTabs((prev) =>
+      prev.map((t) => (t.id === tabId ? { ...t, symbol: res.symbol, expiry: res.requested_expiry, card: res } : t))
+    );
+  };
+
+  const closeChartTab = (id: string) => {
+    setOpenTabs((prev) => {
+      const idx = prev.findIndex((t) => t.id === id);
+      const next = prev.filter((t) => t.id !== id);
+      if (activeTabId === id) {
+        const fallback = next[Math.max(0, idx - 1)]?.id || 'watchlist';
+        setActiveTabId(fallback);
+      }
+      return next;
+    });
+  };
+
+  const activeTabMeta = openTabs.find((t) => t.id === activeTabId) || null;
+  const activeChartCard = activeTabMeta
+    ? (activeTabMeta.isCustom ? customCards : standardCards).find(
+        (c) =>
+          c.symbol === activeTabMeta.symbol &&
+          c.requested_expiry.toLowerCase() === activeTabMeta.expiry.toLowerCase()
+      ) || activeTabMeta.card || null
+    : null;
 
   const refreshStandard = useCallback(async (activeMethod: string) => {
     setLoadingStandard(true);
@@ -58,6 +110,12 @@ function App() {
         if (prefs.custom_symbol) setCustomSymbol(prefs.custom_symbol);
         if (prefs.custom_expiry) setCustomExpiry(prefs.custom_expiry);
         if (prefs.custom_date) setCustomDate(prefs.custom_date);
+        if (prefs.multi_chart_layout === '1x1' || prefs.multi_chart_layout === '2x1' || prefs.multi_chart_layout === '2x2') {
+          setMultiLayout(prefs.multi_chart_layout);
+        }
+        if (prefs.multi_chart_panes && prefs.multi_chart_panes.length > 0) {
+          setMultiPanes(prefs.multi_chart_panes);
+        }
 
         const targets = prefs.custom_cards || [];
         setSavedTargets(targets);
@@ -90,6 +148,8 @@ function App() {
       custom_expiry: customExpiry,
       custom_date: customDate,
       custom_cards: savedTargets,
+      multi_chart_layout: multiLayout,
+      multi_chart_panes: multiPanes,
     });
     SavePreferences(prefs).catch(() => {});
   }, [
@@ -101,6 +161,8 @@ function App() {
     customExpiry,
     customDate,
     savedTargets,
+    multiLayout,
+    multiPanes,
   ]);
 
   useEffect(() => {
@@ -263,7 +325,58 @@ function App() {
         </div>
       )}
 
-      <section className="lookup-panel">
+      <nav className="browser-tabs" aria-label="Workspace tabs">
+        <button
+          type="button"
+          className={`browser-tab ${activeTabId === 'watchlist' ? 'active' : ''}`}
+          onClick={() => setActiveTabId('watchlist')}
+        >
+          <span>Watchlist</span>
+        </button>
+
+        <button
+          type="button"
+          className={`browser-tab ${activeTabId === 'multi-chart' ? 'active' : ''}`}
+          onClick={() => {
+            setMultiChartMounted(true);
+            setActiveTabId('multi-chart');
+          }}
+        >
+          <span>Multi-Chart</span>
+        </button>
+
+        {openTabs.map((tab) => (
+          <div
+            key={tab.id}
+            className={`browser-tab ${activeTabId === tab.id ? 'active' : ''}`}
+            onClick={() => setActiveTabId(tab.id)}
+            onAuxClick={(e) => {
+              if (e.button === 1) closeChartTab(tab.id);
+            }}
+            role="tab"
+            aria-selected={activeTabId === tab.id}
+          >
+            <span className="browser-tab-label">
+              {tab.symbol} · {tab.expiry === '0' ? '0DTE' : tab.expiry.toUpperCase()}
+            </span>
+            <button
+              type="button"
+              className="browser-tab-close"
+              onClick={(e) => {
+                e.stopPropagation();
+                closeChartTab(tab.id);
+              }}
+              title="Close tab"
+              aria-label={`Close ${tab.symbol} tab`}
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+      </nav>
+
+      <div style={{ display: activeTabId === 'watchlist' ? 'block' : 'none' }}>
+        <section className="lookup-panel">
         <form className="lookup-form" onSubmit={handleCustomSubmit}>
           <div className="field field-symbol">
             <label htmlFor="symbol-input">Symbol</label>
@@ -349,6 +462,7 @@ function App() {
                   data={card}
                   isCustom
                   loading={refreshingCustomKey === key}
+                  onOpenChart={() => openChartTab(card, true)}
                   onRefresh={() => refreshSingleCustom(card)}
                   onRemove={() => removeCustomCard(card)}
                 />
@@ -375,12 +489,50 @@ function App() {
                 key={`${card.symbol}-${card.requested_expiry}-${idx}`}
                 data={card}
                 loading={loadingStandard || refreshingStandardIdx === idx}
+                onOpenChart={() => openChartTab(card, false)}
                 onRefresh={() => refreshSingleStandard(idx, card)}
               />
             ))
           )}
         </div>
       </section>
+      </div>
+
+      {multiChartMounted && (
+        <div style={{ display: activeTabId === 'multi-chart' ? 'block' : 'none' }}>
+          <MultiChartView
+            method={method}
+            autoRefresh={autoRefresh}
+            refreshIntervalSec={refreshIntervalSec}
+            layout={multiLayout}
+            savedPanes={multiPanes}
+            onLayoutChange={setMultiLayout}
+            onPanesChange={setMultiPanes}
+          />
+        </div>
+      )}
+
+      {openTabs.map((tab) => {
+        const tabCard =
+          (tab.isCustom ? customCards : standardCards).find(
+            (c) =>
+              c.symbol === tab.symbol &&
+              c.requested_expiry.toLowerCase() === tab.expiry.toLowerCase()
+          ) || tab.card;
+        if (!tabCard) return null;
+        return (
+          <div key={tab.id} style={{ display: activeTabId === tab.id ? 'block' : 'none' }}>
+            <ChartTabView
+              card={tabCard}
+              method={method}
+              autoRefresh={autoRefresh}
+              refreshIntervalSec={refreshIntervalSec}
+              onChangeTarget={(sym, exp) => changeTabTarget(tab.id, sym, exp)}
+              onRefreshCard={() => changeTabTarget(tab.id, tabCard.symbol, tabCard.requested_expiry)}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }

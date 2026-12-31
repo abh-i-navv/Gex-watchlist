@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"tanuki-trades/market"
 	"tanuki-trades/storage"
 	"tanuki-trades/tanuki"
 
@@ -135,4 +136,23 @@ func (a *App) GetCustomLevels(symbol string, expiry string, method string) tanuk
 		ctx = context.Background()
 	}
 	return a.client.FetchGammaSummary(ctx, symbol, expiry, method)
+}
+
+// GetStrikeExposure fetches strike-by-strike exposure data for live charting.
+func (a *App) GetStrikeExposure(symbol string, expiry string, metric string, method string) tanuki.StrikeExposure {
+	a.ensureClient()
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return a.client.FetchStrikeExposure(ctx, symbol, expiry, metric, method)
+}
+
+// GetCandles fetches OHLCV candlesticks for TradingView-style charting.
+func (a *App) GetCandles(symbol string, interval string) market.CandleResponse {
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return market.FetchCandles(ctx, "", symbol, interval)
 }

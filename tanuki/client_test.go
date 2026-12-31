@@ -91,3 +91,39 @@ func TestFetchGammaSummary(t *testing.T) {
 		t.Fatalf("expected POS profile, got %+v", res.Profile)
 	}
 }
+
+func TestFetchStrikeExposure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/gamma/strikes/net-gex" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"ok": true,
+			"data": {
+				"symbol": "SPY",
+				"expiration_date": "2026-10-23",
+				"dte": 0,
+				"snapshot_at": "2026-10-23T12:00:00-04:00",
+				"spot_price": 580.5,
+				"items": [
+					{"strike": 585, "value": 12500.5, "levels": ["C1"]},
+					{"strike": 580, "value": -4200.0, "levels": ["HVL"]}
+				]
+			}
+		}`))
+	}))
+	defer srv.Close()
+
+	client := NewClient("test-key", srv.URL)
+	res := client.FetchStrikeExposure(context.Background(), "spy", "0", "net-gex", "standalone")
+	if res.Error != "" {
+		t.Fatalf("unexpected error: %s", res.Error)
+	}
+	if res.Symbol != "SPY" || res.SpotPrice != 580.5 || len(res.Items) != 2 {
+		t.Fatalf("unexpected strike exposure: %+v", res)
+	}
+	if res.Items[0].Strike != 585 || len(res.Items[0].Levels) != 1 || res.Items[0].Levels[0] != "C1" {
+		t.Fatalf("unexpected first item: %+v", res.Items[0])
+	}
+}

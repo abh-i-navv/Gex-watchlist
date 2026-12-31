@@ -297,3 +297,150 @@ func (c *Client) FetchStandardLevels(ctx context.Context, method string) []Gamma
 	wg.Wait()
 	return results
 }
+
+// StrikeItem represents a single strike row from /api/v1/gamma/strikes/*.
+type StrikeItem struct {
+	Strike float64  `json:"strike"`
+	Value  float64  `json:"value"`
+	Levels []string `json:"levels"`
+}
+
+// StrikeExposure holds strike-by-strike exposure data for charting.
+type StrikeExposure struct {
+	Symbol         string       `json:"symbol"`
+	Expiry         string       `json:"expiry"`
+	ExpirationDate string       `json:"expiration_date"`
+	DTE            int          `json:"dte"`
+	SnapshotAt     string       `json:"snapshot_at"`
+	SpotPrice      float64      `json:"spot_price"`
+	Metric         string       `json:"metric"`
+	Method         string       `json:"method"`
+	Items          []StrikeItem `json:"items"`
+	Error          string       `json:"error,omitempty"`
+}
+
+type strikesEnvelope struct {
+	OK   bool `json:"ok"`
+	Data struct {
+		Symbol         string       `json:"symbol"`
+		ExpirationDate string       `json:"expiration_date"`
+		DTE            int          `json:"dte"`
+		SnapshotAt     string       `json:"snapshot_at"`
+		SpotPrice      float64      `json:"spot_price"`
+		Items          []StrikeItem `json:"items"`
+	} `json:"data"`
+	Error *struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+var allowedStrikeMetrics = map[string]bool{
+	"net-gex":       true,
+	"net-dex":       true,
+	"abs-gex":       true,
+	"net-oi":        true,
+	"abs-oi":        true,
+	"net-volume":    true,
+	"gex-by-volume": true,
+	"net-vanna":     true,
+	"net-charm":     true,
+}
+
+// FetchStrikeExposure fetches strike-by-strike exposure data for charting.
+func (c *Client) FetchStrikeExposure(ctx context.Context, symbol, expiry, metric, method string) StrikeExposure {
+	sym := strings.ToUpper(strings.TrimSpace(symbol))
+	exp := strings.TrimSpace(expiry)
+	met := strings.ToLower(strings.TrimSpace(metric))
+	if !allowedStrikeMetrics[met] {
+		met = "net-gex"
+	}
+	m := strings.ToLower(strings.TrimSpace(method))
+	if m != "cumulative" {
+		m = "standalone"
+	}
+
+	out := StrikeExposure{
+		Symbol: sym,
+		Expiry: exp,
+		Metric: met,
+		Method: m,
+		Items:  []StrikeItem{},
+	}
+
+	if !c.HasAPIKey() {
+		out.Error = "TANUKI_API key is missing in .env"
+		return out
+	}
+	if sym == "" || exp == "" {
+		out.Error = "Symbol and expiry are required"
+		return out
+	}
+
+	path := "/api/v1/gamma/strikes/" + met
+	payload, err := json.Marshal(GammaRequest{
+		Symbol: sym,
+		Expiry: exp,
+		Method: m,
+	})
+	if err != nil {
+		out.Error = fmt.Sprintf("marshal request: %v", err)
+		return out
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(payload))
+	if err != nil {
+		out.Error = fmt.Sprintf("create request: %v", err)
+		return out
+	}
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		out.Error = fmt.Sprintf("request %s failed: %v", path, err)
+		return out
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		out.Error = fmt.Sprintf("read response %s: %v", path, err)
+		return out
+	}
+
+	var parsed strikesEnvelope
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		if resp.StatusCode >= 400 {
+			out.Error = fmt.Sprintf("API %s returned HTTP %d: %s", path, resp.StatusCode, strings.TrimSpace(string(body)))
+			return out
+		}
+		out.Error = fmt.Sprintf("decode response %s: %v", path, err)
+		return out
+	}
+
+	if resp.StatusCode >= 400 || !parsed.OK {
+		if parsed.Error != nil && parsed.Error.Message != "" {
+			out.Error = fmt.Sprintf("API error (%s): %s", parsed.Error.Code, parsed.Error.Message)
+			return out
+		}
+		if parsed.Message != "" {
+			out.Error = fmt.Sprintf("API error: %s", parsed.Message)
+			return out
+		}
+		out.Error = fmt.Sprintf("API %s returned HTTP %d", path, resp.StatusCode)
+		return out
+	}
+
+	out.Symbol = parsed.Data.Symbol
+	out.ExpirationDate = parsed.Data.ExpirationDate
+	out.DTE = parsed.Data.DTE
+	out.SnapshotAt = parsed.Data.SnapshotAt
+	out.SpotPrice = parsed.Data.SpotPrice
+	if parsed.Data.Items != nil {
+		out.Items = parsed.Data.Items
+	}
+	return out
+}

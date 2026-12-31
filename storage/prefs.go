@@ -25,6 +25,8 @@ type Preferences struct {
 	CustomExpiry       string         `json:"custom_expiry"`
 	CustomDate         string         `json:"custom_date"`
 	CustomCards        []CustomTarget `json:"custom_cards"`
+	MultiChartLayout   string         `json:"multi_chart_layout"`
+	MultiChartPanes    []CustomTarget `json:"multi_chart_panes"`
 }
 
 // DefaultPreferences returns the initial default user preferences.
@@ -37,6 +39,13 @@ func DefaultPreferences() Preferences {
 		CustomExpiry:       "w1",
 		CustomDate:         "",
 		CustomCards:        []CustomTarget{},
+		MultiChartLayout:   "2x2",
+		MultiChartPanes: []CustomTarget{
+			{Symbol: "/ES1", Expiry: "0"},
+			{Symbol: "/NQ1", Expiry: "0"},
+			{Symbol: "QQQ", Expiry: "0"},
+			{Symbol: "SPY", Expiry: "0"},
+		},
 	}
 }
 
@@ -121,6 +130,12 @@ func (s *Store) LoadPreferences() (Preferences, error) {
 	if prefs.CustomCards == nil {
 		prefs.CustomCards = []CustomTarget{}
 	}
+	if prefs.MultiChartLayout != "1x1" && prefs.MultiChartLayout != "2x1" && prefs.MultiChartLayout != "2x2" {
+		prefs.MultiChartLayout = "2x2"
+	}
+	if len(prefs.MultiChartPanes) == 0 {
+		prefs.MultiChartPanes = DefaultPreferences().MultiChartPanes
+	}
 	return prefs, nil
 }
 
@@ -138,6 +153,12 @@ func (s *Store) SavePreferences(prefs Preferences) error {
 	}
 	if prefs.CustomCards == nil {
 		prefs.CustomCards = []CustomTarget{}
+	}
+	if prefs.MultiChartLayout != "1x1" && prefs.MultiChartLayout != "2x1" && prefs.MultiChartLayout != "2x2" {
+		prefs.MultiChartLayout = "2x2"
+	}
+	if len(prefs.MultiChartPanes) == 0 {
+		prefs.MultiChartPanes = DefaultPreferences().MultiChartPanes
 	}
 
 	data, err := json.Marshal(prefs)

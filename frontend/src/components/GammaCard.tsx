@@ -14,6 +14,7 @@ const LEVEL_META: Record<string, { label: string; tone: 'put' | 'hvl' | 'call' }
 interface GammaCardProps {
   data: tanuki.GammaSummary;
   onRefresh?: () => void;
+  onOpenChart?: () => void;
   onRemove?: () => void;
   loading?: boolean;
   isCustom?: boolean;
@@ -48,7 +49,7 @@ function formatSnapshot(iso: string): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
-export function GammaCard({ data, onRefresh, onRemove, loading, isCustom }: GammaCardProps) {
+export function GammaCard({ data, onRefresh, onOpenChart, onRemove, loading, isCustom }: GammaCardProps) {
   const [showSecondary, setShowSecondary] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -109,6 +110,16 @@ export function GammaCard({ data, onRefresh, onRemove, loading, isCustom }: Gamm
             <span className={`profile-badge ${polarityClass}`} title={data.profile.state_description}>
               {data.profile.state}
             </span>
+          )}
+          {onOpenChart && (
+            <button
+              className="chart-open-btn"
+              onClick={onOpenChart}
+              title="Open live strike exposure chart"
+              type="button"
+            >
+              Chart
+            </button>
           )}
           {onRefresh && (
             <button
